@@ -1,0 +1,63 @@
+name: Build unsigned IPA (shuoyingyu)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "source.zip"
+      - ".github/workflows/build-ipa.yml"
+permissions:
+  contents: write
+jobs:
+  build-ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source
+        run: |
+          unzip -o source.zip
+          cat content/version.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies and assemble www
+        run: |
+          npm ci
+          node tools/build_www.mjs
+          npx cap sync ios
+      - name: Install CocoaPods dependencies
+        working-directory: ios/App
+        run: pod install
+      - name: Build unsigned .app
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist Payload
+          cp -R ios/DerivedData/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry dist/shuoyingyu-unsigned.ipa Payload
+          shasum -a 256 dist/shuoyingyu-unsigned.ipa
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shuoyingyu-unsigned-ipa
+          path: dist/shuoyingyu-unsigned.ipa
+      - name: Publish IPA to release (overwrite on re-run)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-unsigned
+          name: "说英语 未签名 IPA"
+          body: |
+            未签名 IPA，不能直接安装。需用自己的 Apple ID 通过 AltStore / SideStore / Sideloadly 签名后安装，7 天过期需重签。课程内容走云端更新，不用重装。
+          make_latest: false
+          overwrite_files: true
+          files: dist/shuoyingyu-unsigned.ipa
